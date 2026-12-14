@@ -63,7 +63,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   sweep:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && vars.CODEX_REVIEW_RUNNER != '' && fromJSON(vars.CODEX_REVIEW_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 65
     steps:
       - uses: mikelward/codex-review@main
@@ -96,7 +96,7 @@ on:
 permissions: {}
 jobs:
   heard:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNNER_BACKEND == 'self-hosted' && fromJSON('["self-hosted","linux","x64"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - run: 'true'
