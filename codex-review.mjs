@@ -132,6 +132,28 @@ export const UNREADABLE = "Verdict unreadable — failing closed until the sweep
 export const UNANSWERED = "Codex has not answered this head — comment @codex review";
 
 /**
+ * The failure description for a head whose review Codex refused.
+ *
+ * Codex answers an `@codex review` from an account it doesn't know -- the
+ * dependency batches' GitHub App is the standing case -- with "create a
+ * Codex account" rather than a review. Until a repository turns on Codex
+ * reviews for every pull request, that refusal is all a batch ever gets.
+ * Read as an answer it settled to FINDINGS, which told the reader to go
+ * fix code Codex never read; read as nothing it would wait forever. Neither
+ * says the one thing to do, and the setting is per repository with no
+ * account-wide switch, so every new repository meets it once.
+ *
+ * `failure` rather than `pending`: nothing is on its way, so this is a hold
+ * a person has to lift, like `held`. It blocks a merge exactly as `pending`
+ * does. The status links to the settings page (REFUSED_URL).
+ */
+export const REFUSED = "Codex won't review this PR's author — turn on reviews for all PRs in Codex settings";
+export const REFUSED_URL = "https://chatgpt.com/codex/cloud/settings/general";
+
+/** Codex's reply to an ask from an account it won't review for. */
+const REFUSAL_RE = /create a Codex account/i;
+
+/**
  * The park wording an earlier version wrote on fork heads, whose 👍 it
  * could not accept. Nothing writes it now -- the verdict names its commit,
  * so a fork head is judged like any other -- but commits still wear it, so
@@ -368,8 +390,9 @@ export function commentSignals(comments, { since, owner, head }) {
   let nudgeAt = null;
   let askAt = null;
   let cleanAt = null;
+  let refusedAt = null;
   const bound = utc(since);
-  if (!bound) return { codexAt, nudgeAt, askAt, cleanAt };
+  if (!bound) return { codexAt, nudgeAt, askAt, cleanAt, refusedAt };
   for (const c of comments ?? []) {
     const at = utc(c.created_at) ?? "";
     if (matchesBot(c.user)) {
@@ -379,6 +402,11 @@ export function commentSignals(comments, { since, owner, head }) {
       // Codex's word stays on created_at: its edits do not re-answer, and a
       // later timestamp here could only mask a nudge — the fail-open way.
       if (at <= bound) continue;
+      // A refusal is not an answer about the code: see REFUSED.
+      if (REFUSAL_RE.test(String(c.body ?? ""))) {
+        if (refusedAt === null || at > refusedAt) refusedAt = at;
+        continue;
+      }
       const clean = cleanVerdict(c.body, head);
       if (clean === "head") {
         // An attributable clean verdict: Codex says it found nothing AND
@@ -412,7 +440,7 @@ export function commentSignals(comments, { since, owner, head }) {
       if (isOwner && (nudgeAt === null || asked > nudgeAt)) nudgeAt = asked;
     }
   }
-  return { codexAt, nudgeAt, askAt, cleanAt };
+  return { codexAt, nudgeAt, askAt, cleanAt, refusedAt };
 }
 
 /**
@@ -696,7 +724,8 @@ export async function codexCommentSignals(api, { owner, name, number, since, hea
   let nudgeAt = null;
   let askAt = null;
   let cleanAt = null;
-  if (!since) return { codexAt, nudgeAt, askAt, cleanAt };
+  let refusedAt = null;
+  if (!since) return { codexAt, nudgeAt, askAt, cleanAt, refusedAt };
   // Both comment streams: top-level (`issues/…/comments`) and inline
   // review-thread replies (`pulls/…/comments`). A rebuttal-plus-nudge is
   // most naturally typed as a thread reply, and since the sweep is the sole
@@ -712,10 +741,11 @@ export async function codexCommentSignals(api, { owner, name, number, since, hea
       if (seen.nudgeAt !== null && (nudgeAt === null || seen.nudgeAt > nudgeAt)) nudgeAt = seen.nudgeAt;
       if (seen.askAt !== null && (askAt === null || seen.askAt > askAt)) askAt = seen.askAt;
       if (seen.cleanAt !== null && (cleanAt === null || seen.cleanAt > cleanAt)) cleanAt = seen.cleanAt;
+      if (seen.refusedAt !== null && (refusedAt === null || seen.refusedAt > refusedAt)) refusedAt = seen.refusedAt;
       if (!batch || batch.length < 100) break;
     }
   }
-  return { codexAt, nudgeAt, askAt, cleanAt };
+  return { codexAt, nudgeAt, askAt, cleanAt, refusedAt };
 }
 
 /**
@@ -724,7 +754,7 @@ export async function codexCommentSignals(api, { owner, name, number, since, hea
  */
 export function verdictFor({
   isDraft, approved, sharedHead, held, reading, findings, nudged, unanswered, carried = null,
-  security = false,
+  security = false, refused = false,
 }) {
   if (isDraft) return null;
 
@@ -767,6 +797,11 @@ export function verdictFor({
   }
 
   if (reading) return { state: "pending", description: PENDING };
+
+  // Codex's latest word on this head is that it won't review it. Above the
+  // nudge because the caller only sets it when the refusal is newer than
+  // any nudge and any answer: an ask after the refusal is the retry.
+  if (refused) return { state: "failure", description: REFUSED, target_url: REFUSED_URL };
 
   // The owner asked for another look, and the ask is newer than Codex's
   // last word — including a standing clean one. Honoring the old approval
@@ -1588,7 +1623,10 @@ export async function publish(api, { owner, name, pr, verdict, current, log, app
   }
   await api.rest(`/repos/${owner}/${name}/statuses/${pr.headRefOid}`, {
     method: "POST",
-    body: { context: CONTEXT, state: verdict.state, description },
+    body: {
+      context: CONTEXT, state: verdict.state, description,
+      ...(verdict.target_url ? { target_url: verdict.target_url } : {}),
+    },
   });
   log(`#${pr.number}: ${verdict.state} — ${description}`);
   return true;
@@ -1682,6 +1720,7 @@ export async function sweep({
     let nudgeAt = null;
     let askAt = null;
     let answeredAt = null;
+    let refused = false;
     if (undecided) {
       const code = await codexCodeReview(api, {
         owner, name, number: node.number, head: node.headRefOid, log,
@@ -1739,6 +1778,12 @@ export async function sweep({
       // tie is unresolved and does not approve.
       approved = cleanAt !== null && (findingsAt === null || cleanAt > findingsAt);
       findings = !approved && Boolean(answeredAt) && !nudged;
+      // Newer than every answer and every owner nudge: a review or an ask
+      // after the refusal supersedes it.
+      const refusedAt = signals.refusedAt;
+      refused = refusedAt !== null
+        && (answeredAt === null || refusedAt > answeredAt)
+        && (nudgeAt === null || refusedAt > nudgeAt);
     }
     // A marker is OUR record that this head waited out a full window with
     // nothing arriving -- and the ask it waited on is the nudge, so a nudge
@@ -1767,7 +1812,7 @@ export async function sweep({
     const parkStands = parkedAt !== null && (nudgeAt === null || parkedAt > nudgeAt);
     const facts = {
       isDraft: false, approved, sharedHead, held, reading,
-      findings, nudged: nudged && !parkStands, carried,
+      findings, nudged: nudged && !parkStands, carried, refused,
       // Read back off the head rather than recomputed: see UNANSWERED for
       // why this has to be sticky. Everything that should clear it -- a
       // nudge, a push, an answer -- outranks it in `verdictFor` or arrives

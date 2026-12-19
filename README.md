@@ -222,6 +222,14 @@ no event the listener relays, so a head held only by this stays on the minute
 clock for the usual window. After that, the next comment, push or scheduled
 sweep picks up the resolution.
 
+**A refused review fails the gate.** Codex answers an `@codex review` from an
+account it doesn't know, such as a dependency-update App, with "create a Codex
+account" instead of a review. The setting that fixes it is per repository: turn
+on Codex reviews for all pull requests. Until then the head gets `failure`,
+with the description `Codex won't review this PR's author — turn on reviews for
+all PRs in Codex settings` and a link to Codex's settings. Asking again after
+turning it on, or a review landing, supersedes the refusal.
+
 Approval also requires no 👀 and no 👎 from the repository owner, and no owner
 `@codex review` newer than Codex's last word. That makes a hold two seconds of work from a
 phone, which matters because without one, auto-merge can land a pull request

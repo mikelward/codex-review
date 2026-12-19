@@ -27,6 +27,8 @@ import {
   input,
   cleanVerdict,
   UNANSWERED,
+  REFUSED,
+  REFUSED_URL,
   reviewTableStatus,
   signAppJwt,
   appToken,
@@ -36,6 +38,18 @@ import {
 } from "./codex-review.mjs";
 
 describe("verdictFor", () => {
+  it("fails a refused head with a link to the setting that fixes it", () => {
+    expect(verdictFor({ approved: false, refused: true, nudged: true })).toEqual({
+      state: "failure",
+      description: REFUSED,
+      target_url: REFUSED_URL,
+    });
+  });
+
+  it("keeps a refusal description within GitHub's 140-character status limit", () => {
+    expect(REFUSED.length <= 140).toBe(true);
+  });
+
   it("is pending until Codex has reacted", () => {
     // The case auto-merge would otherwise race: CI green, Codex silent.
     expect(verdictFor({ approved: false })).toEqual({
@@ -327,7 +341,18 @@ describe("commentSignals", () => {
     // where a wrong "findings" strands the verdict on the throttled
     // schedule.
     expect(commentSignals([c(`${CODEX_BOT}[bot]`, "2026-08-15T08:00:00Z")], { since: undefined, owner: OWNER }))
-      .toEqual({ codexAt: null, nudgeAt: null, askAt: null, cleanAt: null });
+      .toEqual({ codexAt: null, nudgeAt: null, askAt: null, cleanAt: null, refusedAt: null });
+  });
+
+  it("reads Codex's 'create a Codex account' reply as a refusal, not an answer", () => {
+    const seen = read([c(`${CODEX_BOT}[bot]`, "2026-08-15T08:00:00Z",
+      "To use Codex here, [create a Codex account and connect to github](https://chatgpt.com/codex/cloud/settings/connectors).")]);
+    expect(seen.refusedAt).toBe("2026-08-15T08:00:00Z");
+    expect(seen.codexAt).toBeNull();
+  });
+
+  it("ignores the refusal wording from anyone but Codex", () => {
+    expect(read([c(OWNER, "2026-08-15T08:00:00Z", "create a Codex account")]).refusedAt).toBeNull();
   });
 });
 
@@ -1108,6 +1133,64 @@ describe("sweep", () => {
     const out = await runFull(fake);
     expect(out.awaiting).toBe(0);
     expect(out.written[0].description).toBe(FINDINGS);
+  });
+
+  it("fails the gate with the settings link when Codex refuses the review", async () => {
+    // The dependency batches' App asks `@codex review` and, until the repo
+    // has Codex review every PR, gets "create a Codex account" back. That
+    // used to settle to FINDINGS -- telling the reader to fix code Codex
+    // never read.
+    const fake = fakeFetch({
+      statuses: { abc1234: [gate()] },
+      issueComments: {
+        1: [{
+          user: { login: `${CODEX_BOT}[bot]` },
+          created_at: AFTER,
+          body: "To use Codex here, [create a Codex account and connect to github](https://chatgpt.com/codex/cloud/settings/connectors).",
+        }],
+      },
+      graphqlResponses: [repoPRs([prNode()])],
+    });
+    const out = await runFull(fake);
+    expect(out.written[0]).toEqual({ number: 1, state: "failure", description: REFUSED, target_url: REFUSED_URL });
+    const write = fake.calls.find((c) => c.method === "POST" && c.path.includes("/statuses/"));
+    expect(write.body).toMatchObject({ state: "failure", description: REFUSED, target_url: REFUSED_URL });
+  });
+
+  it("waits again once the owner re-asks after a refusal", async () => {
+    // The owner turned the setting on and asked again: the refusal is
+    // superseded and the head waits for the review.
+    const fake = fakeFetch({
+      statuses: { abc1234: [gate("2026-08-14T12:06:00Z", "failure", REFUSED), gate()] },
+      issueComments: {
+        1: [
+          { user: { login: `${CODEX_BOT}[bot]` }, created_at: AFTER, body: "create a Codex account" },
+          { user: { login: OWNER }, created_at: "2026-08-14T12:10:00Z", body: "@codex review" },
+        ],
+      },
+      graphqlResponses: [repoPRs([prNode()])],
+    });
+    const out = await runFull(fake);
+    expect(out.written[0].description).toBe(PENDING);
+  });
+
+  it("approves despite an earlier refusal once Codex answers clean", async () => {
+    const fake = fakeFetch({
+      statuses: { abc1234: [gate()] },
+      issueComments: {
+        1: [
+          { user: { login: `${CODEX_BOT}[bot]` }, created_at: AFTER, body: "create a Codex account" },
+          {
+            user: { login: `${CODEX_BOT}[bot]` },
+            created_at: "2026-08-14T12:10:00Z",
+            body: "Codex Review: Didn't find any major issues.\n\n**Reviewed commit:** `abc1234`",
+          },
+        ],
+      },
+      graphqlResponses: [repoPRs([prNode()])],
+    });
+    const out = await runFull(fake);
+    expect(out.written[0].state).toBe("success");
   });
 
   it("approves a FORK head on a clean comment, where its 👍 cannot", async () => {
