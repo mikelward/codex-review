@@ -96,11 +96,17 @@ on:
 permissions: {}
 jobs:
   heard:
-    runs-on: ${{ github.event.repository.private && vars.CI_RUNNER_BACKEND == 'self-hosted' && fromJSON('["self-hosted","linux","x64"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event.repository.private && vars.CODEX_LISTENER_RUNNER != '' && fromJSON(vars.CODEX_LISTENER_RUNNER) || github.event.repository.private && vars.CI_RUNNER_BACKEND == 'self-hosted' && fromJSON('["self-hosted","linux","x64"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - run: 'true'
 ```
+
+On a private repository, the listener runs on the runner labels in the
+repository variable `CODEX_LISTENER_RUNNER` (for example `["light"]`, a runner
+that takes no build jobs, so verdicts don't wait behind builds). Without it,
+it runs on your self-hosted runners when `CI_RUNNER_BACKEND` is `self-hosted`,
+and on `ubuntu-latest` otherwise.
 
 And, as `codex-review-check.yml`, the nine lines that verify all three stay
 correct. Everything it knows lives in

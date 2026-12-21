@@ -19,6 +19,7 @@ them all one case rather than eight patches.
 Run with: python3 -m unittest check_consumer_test
 """
 
+import json
 import re
 import tempfile
 import unittest
@@ -87,6 +88,55 @@ class CorrectConsumer(ConsumerCase):
         # `root` and `web` are exactly this. The scan is still not vacuous,
         # because the listener and the caller are in it.
         self.assertEqual(self.check(ci_yml=None), [])
+
+
+def listener_runner(private, variables):
+    """Evaluate the listener's `runs-on` expression for one repository.
+
+    It uses only `&&`, `||`, `==`, `!=`, string literals, `fromJSON` and two
+    contexts, so it translates directly to Python: `and`/`or` return an
+    operand just as Actions' operators do.
+    """
+    expr = yaml.safe_load(check_consumer.template(LISTENER))["jobs"]["heard"]["runs-on"]
+    body = re.fullmatch(r"\$\{\{(.*)\}\}", expr.strip()).group(1)
+    body = body.replace("&&", " and ").replace("||", " or ")
+    body = body.replace("github.event.repository.private", "private")
+    body = re.sub(r"vars\.([A-Z_]+)", r"vars.get('\1', '')", body)
+    return eval(body, {"fromJSON": json.loads, "private": private, "vars": variables})
+
+
+class TheListenerRunner(unittest.TestCase):
+    # On a shared self-hosted runner the listener's few-second job queued
+    # behind Android builds for up to 16 minutes, delaying every merge.
+    def test_a_private_repo_can_give_the_listener_its_own_runner(self):
+        self.assertEqual(
+            listener_runner(True, {"CODEX_LISTENER_RUNNER": '["light"]', "CI_RUNNER_BACKEND": "self-hosted"}),
+            ["light"],
+        )
+
+    def test_without_it_a_self_hosted_repo_keeps_its_build_runners(self):
+        self.assertEqual(
+            listener_runner(True, {"CI_RUNNER_BACKEND": "self-hosted"}),
+            ["self-hosted", "linux", "x64"],
+        )
+
+    def test_otherwise_it_runs_on_github(self):
+        self.assertEqual(listener_runner(True, {}), "ubuntu-latest")
+
+    def test_a_public_repo_never_runs_it_on_a_self_hosted_runner(self):
+        self.assertEqual(
+            listener_runner(False, {"CODEX_LISTENER_RUNNER": '["light"]', "CI_RUNNER_BACKEND": "self-hosted"}),
+            "ubuntu-latest",
+        )
+
+
+class TheSelfHostedListenerMigration(ConsumerCase):
+    def test_a_consumer_on_the_previous_listener_passes_with_a_notice(self):
+        old = check_consumer.superseded_shapes()["self-hosted-listener"]
+        notices = []
+        problems = check(self.consumer(**old), notices=notices)
+        self.assertEqual(problems, [])
+        self.assertTrue(any("self-hosted-listener" in n for n in notices), notices)
 
 
 class ThePins(ConsumerCase):
