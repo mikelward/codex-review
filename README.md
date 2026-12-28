@@ -228,6 +228,17 @@ no event the listener relays, so a head held only by this stays on the minute
 clock for the usual window. After that, the next comment, push or scheduled
 sweep picks up the resolution.
 
+**An outside pull request also needs the repository owner's approval.** A
+pull request merges on Codex's word alone only when its branch is in this
+repository and the owner or the `mikelward-update` App opened it. Any other,
+including every fork, stays at `pending` after Codex's clean review, with the
+description `Waiting for <owner> to approve this outside pull request's latest
+commit`. The owner's latest review decides: approving the latest commit passes,
+while requesting changes, dismissing the approval, a new push or a new base
+branch holds it again. An approval wakes the sweep by itself. A pull request
+the owner opens from a fork can't be approved by them, so push the branch here
+instead.
+
 **A refused review fails the gate.** Codex answers an `@codex review` from an
 account it doesn't know, such as a dependency-update App, with "create a Codex
 account" instead of a review. The setting that fixes it is per repository: turn
@@ -379,7 +390,8 @@ robust review:
   `@codex review` nudge count only from the repository *owner* — the first
   segment of `owner/name`. On an organization-owned repository no human's
   login equals that segment, so holds and nudges silently never register:
-  nothing goes red, and a standing `success` stays mergeable. The twelve
+  nothing goes red, and a standing `success` stays mergeable. Every pull
+  request there also counts as an outside one that nobody can approve. The twelve
   current consumers are personal repos; an org adoption needs this rethought
   (repo admins instead of the owner segment) before the reactions mean
   anything. A collaborator's `@codex review` does restart the polling

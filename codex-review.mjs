@@ -27,6 +27,9 @@
 // other turned up another case. Every one of the channels above is an
 // `issue_comment` or review event, so an answer wakes the sweep by itself.
 //
+// A pull request from a fork, or from anyone but the owner or a trusted App,
+// also needs the owner's approval of its latest commit (`trustedAuthor`).
+//
 // Human review threads are deliberately not modeled: GitHub's "require
 // conversation resolution" setting does that natively, and better.
 //
@@ -97,6 +100,21 @@ export const FINDINGS = "Codex left findings on this head";
  * conversation resolution already asks for.
  */
 export const SECURITY = "Codex left a security finding — address it and resolve its thread";
+
+/**
+ * The pending description for an outside pull request that Codex is happy
+ * with and the repository owner has not yet approved (see `trustedAuthor`).
+ *
+ * Read last, so the words name the one thing still missing. It does not poll:
+ * an approval arrives as a review event and wakes the sweep by itself.
+ */
+export const outsideHold = (owner) => `Waiting for ${owner} to approve this outside pull request's latest commit`;
+
+/**
+ * The GitHub Apps whose pull requests need no approval, by login without the
+ * `[bot]` suffix: the one that opens the weekly dependency batches.
+ */
+export const TRUSTED_APPS = new Set(["mikelward-update"]);
 
 /**
  * The pending description written over a head the sweep has repeatedly
@@ -719,6 +737,47 @@ export async function unresolvedSecurityFindings(api, { owner, name, number }) {
   }
 }
 
+/**
+ * Whether a pull request may merge on Codex's word alone.
+ *
+ * Only the owner's and a trusted App's own branches here. A fork is outside
+ * whoever opened it, since its branch is not under this repository's
+ * control. An App is matched on its type as well as its name, because a
+ * person can register the bare name. Anything unreadable -- a deleted
+ * account, a missing field -- is outside.
+ */
+export function trustedAuthor(pr, owner) {
+  if (pr.isCrossRepository !== false) return false;
+  const { login, __typename: type } = pr.author ?? {};
+  if (type === "Bot") return TRUSTED_APPS.has(stripBot(login));
+  return Boolean(owner) && login === owner;
+}
+
+/**
+ * Whether the owner's latest verdict on the pull request approves this head.
+ *
+ * Latest of approve, request changes and dismiss; a plain comment is not a
+ * verdict and leaves the earlier one standing. The approval has to name this
+ * exact commit, so a push needs a new one, and has to be newer than any
+ * retarget, which changes the diff under an unchanged commit. GitHub returns
+ * reviews oldest first, so the last verdict read is the latest.
+ */
+export async function ownerApproved(api, { owner, name, number, headRefOid, since = null }) {
+  let latest = null;
+  for (let page = 1; ; page += 1) {
+    const batch = await api.rest(
+      `/repos/${owner}/${name}/pulls/${number}/reviews?per_page=100&page=${page}`,
+    );
+    for (const review of batch ?? []) {
+      if (review.user?.login !== owner) continue;
+      if (["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(review.state)) latest = review;
+    }
+    if (!batch || batch.length < 100) break;
+  }
+  if (latest?.state !== "APPROVED" || latest.commit_id !== headRefOid) return false;
+  return since === null || (utc(latest.submitted_at) ?? "") > since;
+}
+
 export async function codexCommentSignals(api, { owner, name, number, since, head }) {
   let codexAt = null;
   let nudgeAt = null;
@@ -845,6 +904,7 @@ query($owner:String!, $name:String!, $after:String) {
         baseRefName
         createdAt
         isCrossRepository
+        author { login __typename }
         updatedAt
         commits(last:1) { nodes { commit { committedDate } } }
         forcePushes: timelineItems(itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT], last:1) {
@@ -1838,6 +1898,10 @@ export async function sweep({
       if (security > 0) {
         log(`#${node.number}: ${security} unresolved Codex security finding(s) — not approving`);
         verdict = verdictFor({ ...facts, security: true });
+      } else if (!trustedAuthor(node, owner) && !await ownerApproved(api, {
+        owner, name, number: node.number, headRefOid: node.headRefOid, since: retargetedAt,
+      })) {
+        verdict = { state: "pending", description: outsideHold(owner) };
       }
     }
     const changed = await publish(writer, { owner, name, pr: node, verdict, current: mine[0], log, appLogin });
@@ -1871,6 +1935,8 @@ export async function sweep({
     // as it does for the nudge.
     const askOpen = Boolean(askAt) && (answeredAt === null || askAt >= answeredAt);
     if (verdict.description === FINDINGS && !askOpen) return 0;
+    // An outside pull request waits for a person, whose approval is an event.
+    if (verdict.description === outsideHold(owner)) return 0;
     // SECURITY deliberately keeps the clock, unlike FINDINGS. What clears it
     // is a thread being resolved, and resolving emits nothing the listener
     // hears, so polling is the only way to see it. The age path below still

@@ -8,6 +8,8 @@ import {
   SECURITY,
   isSecurityFinding,
   unresolvedSecurityFindings,
+  outsideHold,
+  trustedAuthor,
   matchesBot,
   matchesBotLogin,
   readHolds,
@@ -552,6 +554,7 @@ const prNode = (over = {}) => ({
   headRefName: "claude/topic",
   createdAt: "2026-08-14T10:00:00Z",
   isCrossRepository: false,
+  author: { login: OWNER, __typename: "User" },
   updatedAt: GATED_AT,
   commits: { nodes: [{ commit: { committedDate: BORN_AT } }] },
   reactions: page([]),
@@ -1214,6 +1217,7 @@ describe("sweep", () => {
           body: "Codex Review: Didn\u0027t find any major issues.\n\n**Reviewed commit:** `abc1234`",
         }],
       },
+      prReviews: { 1: [{ ...review("abc1234", OWNER), state: "APPROVED" }] },
       graphqlResponses: [repoPRs([prNode({ isCrossRepository: true })])],
     });
     const out = await runFull(fake);
@@ -1661,6 +1665,7 @@ describe("sweep", () => {
     const fake = fakeFetch({
       statuses: { abc1234: [gate()] },
       issueComments: { 1: [codexSummary()] },
+      prReviews: { 1: [{ ...review("abc1234", OWNER), state: "APPROVED" }] },
       graphqlResponses: [repoPRs([prNode({ isCrossRepository: true })])],
     });
     expect((await runFull(fake)).written[0].state).toBe("success");
@@ -2634,6 +2639,94 @@ describe("sweep, with a Codex security finding on the pull request", () => {
     const { written, failed } = await runFull(failing);
     expect(written.filter((w) => w.state === "success")).toEqual([]);
     expect(failed.length).toBe(1);
+  });
+});
+
+describe("trustedAuthor", () => {
+  it("trusts the owner's and the update App's own branches and nothing else", () => {
+    const trusted = (login, __typename = "User", isCrossRepository = false) =>
+      trustedAuthor({ author: { login, __typename }, isCrossRepository }, OWNER);
+    expect(trusted(OWNER)).toBe(true);
+    expect(trusted("mikelward-update", "Bot")).toBe(true);
+    expect(trusted("mikelward-update[bot]", "Bot")).toBe(true);
+    // The bare name of the App is one a person could register.
+    expect(trusted("mikelward-update")).toBe(false);
+    expect(trusted("someone")).toBe(false);
+    expect(trusted("dependabot", "Bot")).toBe(false);
+    expect(trusted(OWNER, "User", true)).toBe(false);
+    expect(trusted("mikelward-update", "Bot", true)).toBe(false);
+  });
+
+  it("does not trust what it cannot read", () => {
+    expect(trustedAuthor({ author: null, isCrossRepository: false }, OWNER)).toBe(false);
+    expect(trustedAuthor({ author: { login: OWNER, __typename: "User" } }, OWNER)).toBe(false);
+    expect(trustedAuthor({ author: {}, isCrossRepository: false }, undefined)).toBe(false);
+  });
+});
+
+describe("sweep, with an outside pull request", () => {
+  const HOLD = { number: 1, state: "pending", description: outsideHold(OWNER) };
+  const verdict = (state, over = {}) => ({ ...review("abc1234", OWNER), state, ...over });
+  const outside = (reviews = [], node = {}) => approvedWith([], {
+    graphqlResponses: [repoPRs([prNode({
+      isCrossRepository: true, author: { login: "someone", __typename: "User" }, ...node,
+    })])],
+    prReviews: { 1: reviews },
+  });
+
+  it("waits for the owner once Codex approves, without polling", async () => {
+    const { written, awaiting } = await runFull(outside());
+    expect(written).toEqual([HOLD]);
+    expect(awaiting).toBe(0);
+  });
+
+  it("passes on the owner's approval of this commit", async () => {
+    expect((await run(outside([verdict("APPROVED")])))[0].state).toBe("success");
+  });
+
+  it("is not passed by the owner's approval alone", async () => {
+    const fake = fakeFetch({
+      graphqlResponses: [repoPRs([prNode({ isCrossRepository: true })])],
+      prReviews: { 1: [verdict("APPROVED")] },
+    });
+    expect((await run(fake))[0].description).toBe(PENDING);
+  });
+
+  it("does not take an approval of an earlier commit or from anyone else", async () => {
+    expect(await run(outside([verdict("APPROVED", { commit_id: "0ld0ld0" })]))).toEqual([HOLD]);
+    expect(await run(outside([verdict("APPROVED", { user: { login: "someone" } })]))).toEqual([HOLD]);
+  });
+
+  it("goes by the owner's latest verdict, and a comment is not one", async () => {
+    const then = (...states) => run(outside(states.map((s) => verdict(s))));
+    expect(await then("APPROVED", "CHANGES_REQUESTED")).toEqual([HOLD]);
+    expect(await then("APPROVED", "DISMISSED")).toEqual([HOLD]);
+    expect((await then("CHANGES_REQUESTED", "APPROVED"))[0].state).toBe("success");
+    expect((await then("APPROVED", "COMMENTED"))[0].state).toBe("success");
+  });
+
+  it("reads the reviews to the last page", async () => {
+    const earlier = Array.from({ length: 100 }, () => verdict("COMMENTED"));
+    expect((await run(outside([...earlier, verdict("APPROVED")])))[0].state).toBe("success");
+  });
+
+  it("does not take an approval from before a retarget", async () => {
+    const retargets = { nodes: [{ createdAt: BORN_AT }] };
+    const reviews = (submitted_at) => [verdict("APPROVED", { submitted_at })];
+    expect(await run(outside(reviews(BORN_AT), { retargets }))).toEqual([HOLD]);
+    expect((await run(outside(reviews(AFTER), { retargets })))[0].state).toBe("success");
+  });
+
+  it("closes a gate that was already open", async () => {
+    const fake = outside();
+    const impl = async (url, opts = {}) => (
+      (opts.method ?? "GET") === "GET" && url.includes("/statuses/")
+        ? {
+          ok: true, status: 200,
+          json: async () => [{ context: "codex", state: "success", description: "x (#1)", created_at: GATED_AT }],
+        }
+        : fake.impl(url, opts));
+    expect(await run({ ...fake, impl })).toEqual([HOLD]);
   });
 });
 
