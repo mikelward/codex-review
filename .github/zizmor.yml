@@ -30,3 +30,8 @@ rules:
     # executes pull request code.
     ignore:
       - codex-review.yml
+      # ci.yml: pull_request_target so a pull request cannot rewrite the jobs
+      # that post its own `lanes` status. Its jobs check out the merge ref
+      # explicitly, and none that runs pull request code names a secret; see
+      # the comment on the trigger.
+      - ci.yml

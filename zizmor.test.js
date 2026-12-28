@@ -120,12 +120,12 @@ describe("zizmor policy", () => {
     expect(policyEntries(stripComments(fixture))).toEqual(["o/r: ref-pin"]);
   });
 
-  it("excuses the sweep's triggers for codex-review.yml alone", () => {
+  it("excuses pull_request_target for codex-review.yml and ci.yml alone", () => {
     // The ignore list is why a NEW workflow reaching for
     // pull_request_target is still flagged. The list items are the only
     // `- ` entries in the file; compared whole, so nothing rides in
-    // beside the one excused workflow.
+    // beside the excused workflows.
     const ignored = [...policy.matchAll(/^ +- (\S+)$/gm)].map((m) => m[1]);
-    expect(ignored).toEqual(["codex-review.yml"]);
+    expect(ignored).toEqual(["codex-review.yml", "ci.yml"]);
   });
 });
