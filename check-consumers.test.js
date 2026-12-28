@@ -160,11 +160,11 @@ describe("the finished-migration guard", () => {
   it("visits the consumer names the script actually iterates", () => {
     // Every case below depends on this: a name the script does not iterate is
     // a tree it never reads, and the assertion passes vacuously.
-    expect(CONSUMERS?.length).toBe(21);
+    expect(CONSUMERS?.length).toBe(22);
     const { status, out } = sweep({ consumers: ["current", "current"] });
     // Every consumer from both lists gets a tree, so a case that names two
     // still reads the whole fleet.
-    expect(out).toMatch(/read 22 consumer\(s\), checked 22/);
+    expect(out).toMatch(/read 23 consumer\(s\), checked 23/);
     expect(status).toBe(0);
   });
 
@@ -365,7 +365,7 @@ describe("the private-consumer path", () => {
     expect(PRIVATE_CONSUMERS?.length).toBe(1);
     const { status, out } = sweep({ consumers: ["current"] });
     expect(out).toMatch(new RegExp(`^== ${PRIVATE_CONSUMERS[0]}$`, "m"));
-    expect(out).toMatch(/read 22 consumer\(s\), checked 22/);
+    expect(out).toMatch(/read 23 consumer\(s\), checked 23/);
     expect(status).toBe(0);
   });
 
@@ -491,6 +491,6 @@ describe("the private-consumer path", () => {
     expect(status).toBe(0);
     expect(out).toMatch(new RegExp(`^== ${PRIVATE_CONSUMERS[0]}$`, "m"));
     expect(out).not.toMatch(/skipped:/);
-    expect(out).toMatch(/read 22 consumer\(s\), checked 22/);
+    expect(out).toMatch(/read 23 consumer\(s\), checked 23/);
   });
 });

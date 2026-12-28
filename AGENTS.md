@@ -1,7 +1,7 @@
 ---
 trigger: always_on
 alwaysApply: true
-last_modified: 2026-12-22
+last_modified: 2026-12-28
 ---
 
 # codex-review
@@ -130,10 +130,10 @@ Shared by every mikelward repo and the user-level agent config; canonical in mik
 
 ## Project
 
-- **Consumers**. Twenty-two sibling repositories consume this: `androidlog`,
-  `ci-commit-artifact`, `clothescast`, `conf`, `gedmap`, `gradle-update`, `lanes`, `mesh`,
-  `newshacker`, `npm-update`, `readmo`, `repo`, `root`, `rust-update`, `scripts`, `simmo`,
-  `snoozemo`, `typelauncher`, `unixtools`, `vcs`, `web`, `yaml-lite`. A change to the
+- **Consumers**. Twenty-three sibling repositories consume this: `androidlog`,
+  `ci-commit-artifact`, `clothescast`, `conf`, `gedmap`, `go-update`, `gradle-update`,
+  `lanes`, `mesh`, `newshacker`, `npm-update`, `readmo`, `repo`, `root`, `rust-update`,
+  `scripts`, `simmo`, `snoozemo`, `typelauncher`, `unixtools`, `vcs`, `web`, `yaml-lite`. A change to the
   inputs, the published wording or `templates/` needs their workflows checked
   (`scripts/check-consumers.sh` sweeps them).
 - **simmo**. A private repository with billed CI, so it sits in `PRIVATE_CONSUMERS`: this

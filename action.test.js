@@ -334,13 +334,14 @@ describe("action.yml", () => {
       twenty: 20,
       "twenty-one": 21,
       "twenty-two": 22,
+      "twenty-three": 23,
     };
 
     // Both regexes before either comparison: a set difference against an empty
     // set is empty, so a reindented AGENTS.md bullet or a requoted CONSUMERS
     // line would turn the assertion below green while checking nothing.
-    expect(named?.length).toBe(22);
-    expect(listed?.length).toBe(22);
+    expect(named?.length).toBe(23);
+    expect(listed?.length).toBe(23);
     expect([...named].sort()).toEqual([...listed].sort());
     // The count WORD is asserted against the parsed names too, not just
     // pinned to a literal -- otherwise a future enrollment that updates the names

@@ -153,7 +153,7 @@ theoretical collision.
       again no reaction. It names the head and says the clean words, but as a
       heading, with no closing stop, and with a report after it, and each of
       those alone fails the two-line comment `cleanVerdict` validates.
-      Widening the matcher reaches all 22 consumers at `@main`, so it waits on
+      Widening the matcher reaches all 23 consumers at `@main`, so it waits on
       the maintainer: asked 2026-09-12 and deferred, asked again 2026-10-05
       with the third shape and **kept deferred, with the nudge as the
       remedy**. An agent that sees a clean review in any of these shapes and
