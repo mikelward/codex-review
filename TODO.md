@@ -2,35 +2,11 @@
 
 ## Review and merge gates
 
-- [ ] **Add `zizmor` to the ruleset's required set** once it has reported
-      on a pull request: the zizmor workflow now runs unfiltered on every
-      PR precisely so it can be required (a paths-filtered workflow
-      creates no check run at all on a non-matching PR, which a ruleset
-      waits on forever) — the posture piloted in mikelward/lanes and
-      mikelward/ci-commit-artifact. `repo-rules mikelward/codex-review`
-      with no arguments applies the standard `lanes codex zizmor` set
-      (once the `gate` → `lanes` rename below has also landed).
-
 - [ ] **Check `AGENTS.md` < 24,000 bytes in CI** (mikelward/stopdash#932):
       AGENTS.md rides the code lane here, so a one-line assertion in
       `agents-front-matter.test.js` (`Buffer.byteLength(text) < 24000`)
       would run on every edit to it, keeping it under Antigravity's
       24,000-byte per-file rule cap, which truncates the tail.
-
-## Finish the gate → lanes check rename
-
-The consumer-facing required check was renamed from `gate` to `lanes`
-(mikelward/lanes#9). `lanes` now runs alongside `gate` here (both green),
-but two steps remain, outside what a session without ruleset API access can
-do:
-
-- [ ] Flip the ruleset to require `lanes` instead of `gate`, now that
-      `lanes` has reported on a `pull_request` run here: `repo-rules
-      mikelward/codex-review lanes codex codex-review-check ...` (naming
-      every check the ruleset should require — `mikelward/scripts`' tool).
-- [ ] Once the ruleset requires `lanes`, delete the now-redundant `gate`
-      job and its parity test (`workflow-check-rename.test.js`) in a
-      follow-up PR.
 
 ## Open gap: the lanes-publisher runner check trusts labels it cannot verify
 
